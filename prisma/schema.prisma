@@ -1,0 +1,270 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  PROCESSOR
+  BUYER
+  ADMIN
+}
+
+enum ListingStatus {
+  ACTIVE
+  PENDING
+  SOLD
+  EXPIRED
+}
+
+enum TransactionStatus {
+  PENDING
+  CONFIRMED
+  IN_TRANSIT
+  DELIVERED
+  COMPLETED
+  CANCELLED
+  DISPUTED
+}
+
+enum QualityStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  DISPUTED
+}
+
+enum CertificationType {
+  ORGANIC
+  NON_GMO
+  FOOD_GRADE
+  ANIMAL_FEED_GRADE
+  BIOFUEL_GRADE
+  COMPOST_GRADE
+}
+
+// User/Company Profiles
+model User {
+  id            String   @id @default(uuid())
+  email         String   @unique
+  passwordHash  String
+  companyName   String
+  role          UserRole
+  phone         String?
+  address       String
+  city          String
+  state         String
+  zipCode       String
+  country       String   @default("USA")
+  latitude      Float?
+  longitude     Float?
+  website       String?
+  description   String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  // Relations
+  listings            Listing[]
+  processorTransactions Transaction[] @relation("ProcessorTransactions")
+  buyerTransactions    Transaction[] @relation("BuyerTransactions")
+  qualityChecks        QualityCheck[]
+  certifications       Certification[]
+  matches              Match[]
+}
+
+// By-Product Listings
+model Listing {
+  id              String        @id @default(uuid())
+  processorId     String
+  title           String
+  description     String
+  category        String        // e.g., "Fruit Pulp", "Grain Residue", "Brewery Waste"
+  subCategory     String?
+  quantity        Float         // in tons
+  unit            String        @default("tons")
+  pricePerUnit    Float
+  currency        String        @default("USD")
+  status          ListingStatus @default(ACTIVE)
+  
+  // Specifications
+  moistureContent Float?
+  proteinContent  Float?
+  fiberContent    Float?
+  fatContent      Float?
+  ashContent      Float?
+  phLevel         Float?
+  shelfLife       Int?          // in days
+  
+  // Location
+  pickupAddress   String
+  pickupCity      String
+  pickupState     String
+  pickupZipCode   String
+  pickupLatitude  Float?
+  pickupLongitude Float?
+  
+  // Timing
+  availableFrom   DateTime
+  availableUntil  DateTime?
+  collectionDays  String[]      // ["Monday", "Wednesday", "Friday"]
+  
+  // Quality & Certifications
+  requiresCertification Boolean @default(false)
+  certifications        CertificationType[]
+  
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  processor       User          @relation(fields: [processorId], references: [id])
+  transactions    Transaction[]
+  matches         Match[]
+}
+
+// Smart Matching
+model Match {
+  id                String   @id @default(uuid())
+  listingId         String
+  buyerId           String
+  compatibilityScore Float   // 0-100
+  proximityScore    Float    // 0-100
+  volumeScore       Float    // 0-100
+  timingScore       Float    // 0-100
+  qualityScore      Float    // 0-100
+  overallScore      Float    // weighted average
+  distance          Float?   // in kilometers
+  estimatedCost     Float?   // transport cost
+  notes             String?
+  isAccepted        Boolean  @default(false)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  listing           Listing  @relation(fields: [listingId], references: [id])
+  buyer             User     @relation(fields: [buyerId], references: [id])
+  transactions      Transaction[]
+}
+
+// Transactions
+model Transaction {
+  id                String            @id @default(uuid())
+  listingId         String
+  matchId           String?
+  processorId       String
+  buyerId           String
+  quantity          Float
+  unitPrice         Float
+  totalPrice        Float
+  status            TransactionStatus @default(PENDING)
+  
+  // Logistics
+  pickupDate        DateTime?
+  deliveryDate      DateTime?
+  transportMethod   String?           // "Truck", "Rail", "Barge"
+  routeDistance     Float?            // in kilometers
+  transportCost     Float?
+  
+  // Payment
+  paymentStatus     String            @default("PENDING") // "PENDING", "PAID", "REFUNDED"
+  paymentDate       DateTime?
+  paymentMethod     String?
+  
+  // Notes
+  notes             String?
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+
+  listing           Listing           @relation(fields: [listingId], references: [id])
+  match             Match?            @relation(fields: [matchId], references: [id])
+  processor         User              @relation("ProcessorTransactions", fields: [processorId], references: [id])
+  buyer             User              @relation("BuyerTransactions", fields: [buyerId], references: [id])
+  qualityChecks     QualityCheck[]
+  logistics         Logistics[]
+}
+
+// Logistics Coordination
+model Logistics {
+  id                String   @id @default(uuid())
+  transactionId     String
+  routeId           String?  // for consolidation
+  driverName        String?
+  vehicleType       String?
+  vehicleNumber     String?
+  startLocation     String
+  endLocation       String
+  startLatitude     Float?
+  startLongitude    Float?
+  endLatitude       Float?
+  endLongitude      Float?
+  distance          Float?   // in kilometers
+  estimatedDuration Float?   // in hours
+  actualStartTime   DateTime?
+  actualEndTime     DateTime?
+  status            String   @default("PLANNED") // "PLANNED", "IN_TRANSIT", "COMPLETED", "DELAYED"
+  cost              Float?
+  notes             String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  transaction       Transaction @relation(fields: [transactionId], references: [id])
+}
+
+// Quality Verification
+model QualityCheck {
+  id                String        @id @default(uuid())
+  transactionId     String
+  checkedBy         String        // user ID
+  status            QualityStatus @default(PENDING)
+  testDate          DateTime?
+  moistureContent   Float?
+  proteinContent    Float?
+  fiberContent      Float?
+  fatContent        Float?
+  phLevel           Float?
+  contaminants      String?       // JSON array of detected contaminants
+  certificationMet  Boolean       @default(false)
+  notes             String?
+  attachments       String[]      // URLs to test reports
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  transaction       Transaction   @relation(fields: [transactionId], references: [id])
+  checker           User          @relation(fields: [checkedBy], references: [id])
+}
+
+// Certifications
+model Certification {
+  id                String            @id @default(uuid())
+  userId            String
+  type              CertificationType
+  issuer            String
+  certificateNumber String
+  issueDate         DateTime
+  expiryDate        DateTime?
+  isActive          Boolean           @default(true)
+  documentUrl       String?
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+
+  user              User              @relation(fields: [userId], references: [id])
+}
+
+// Sustainability Metrics
+model SustainabilityMetric {
+  id                String   @id @default(uuid())
+  transactionId     String?
+  userId            String?
+  metricType        String   // "WASTE_DIVERTED", "CARBON_REDUCED", "WATER_SAVED"
+  value             Float
+  unit              String   // "tons", "kg CO2", "liters"
+  period            String   // "DAILY", "WEEKLY", "MONTHLY", "YEARLY"
+  periodDate        DateTime
+  notes             String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+}
+
